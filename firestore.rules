@@ -1,0 +1,272 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 254 && id.matches('^[^/\\s]+@[^/\\s]+\\.[^/\\s]+$');
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'davlateome@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'displayName',
+          'plan',
+          'planSource',
+          'dailyReadDate',
+          'dailyReadCount',
+          'totalGenerations',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'plan',
+          'planSource',
+          'dailyReadDate',
+          'dailyReadCount',
+          'totalGenerations',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.plan in ['free', 'solo', 'pro', 'facility'] &&
+        data.planSource in ['default', 'purchase', 'admin_grant'] &&
+        data.dailyReadDate is string && data.dailyReadDate.size() == 10 && data.dailyReadDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        data.dailyReadCount is int && data.dailyReadCount >= 0 && data.dailyReadCount <= 100000 &&
+        data.totalGenerations is int && data.totalGenerations >= 0 && data.totalGenerations <= 10000000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPlanGrant(data) {
+      return data.keys().hasAll(['email', 'plan', 'grantedByEmail', 'updatedAt']) &&
+        data.keys().hasOnly(['email', 'plan', 'note', 'grantedByEmail', 'updatedAt']) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.plan in ['free', 'solo', 'pro', 'facility'] &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 300)) &&
+        data.grantedByEmail is string && data.grantedByEmail.size() >= 3 && data.grantedByEmail.size() <= 254 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStudioProject(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'type', 'title', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'type',
+          'title',
+          'voiceId',
+          'language',
+          'effectId',
+          'summary',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.type in ['audio', 'dialogue', 'video'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        (!('voiceId' in data) || (data.voiceId is string && data.voiceId.size() <= 80)) &&
+        (!('language' in data) || (data.language is string && data.language.size() <= 40)) &&
+        (!('effectId' in data) || (data.effectId is string && data.effectId.size() <= 60)) &&
+        (!('summary' in data) || (data.summary is string && data.summary.size() <= 1000)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminMarker(data) {
+      return data.keys().hasAll(['email', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'createdAt']) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.createdAt is timestamp;
+    }
+
+    // Health check document used by startup testConnection()
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    // User profiles and persistent plans/progress
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isAdmin() || (isVerified() && request.auth.uid == userId));
+      allow list: if isAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().email == request.auth.token.email &&
+        incoming().plan == 'free' &&
+        incoming().planSource == 'default' &&
+        incoming().dailyReadCount == 0 &&
+        incoming().totalGenerations == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'plan',
+              'planSource',
+              'dailyReadDate',
+              'dailyReadCount',
+              'totalGenerations',
+              'displayName',
+              'updatedAt'
+            ])
+          ) ||
+          (
+            request.auth.uid == userId &&
+            (
+              incoming().planSource != 'admin_grant' ||
+              (
+                exists(/databases/$(database)/documents/plan_grants/$(request.auth.token.email.lower())) &&
+                get(/databases/$(database)/documents/plan_grants/$(request.auth.token.email.lower())).data.plan == incoming().plan
+              )
+            ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'plan',
+              'planSource',
+              'dailyReadDate',
+              'dailyReadCount',
+              'totalGenerations',
+              'displayName',
+              'updatedAt'
+            ])
+          )
+        );
+
+      match /projects/{projectId} {
+        allow get: if isValidId(userId) && isValidId(projectId) && (isAdmin() || (isVerified() && request.auth.uid == userId));
+        allow list: if isValidId(userId) && (isAdmin() || (isVerified() && request.auth.uid == userId));
+
+        allow create: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(projectId) &&
+          request.auth.uid == userId &&
+          isValidStudioProject(incoming()) &&
+          incoming().ownerId == userId &&
+          incoming().id == projectId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(projectId) &&
+          (isAdmin() || request.auth.uid == userId) &&
+          isValidStudioProject(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'voiceId',
+            'language',
+            'effectId',
+            'summary',
+            'updatedAt'
+          ]);
+
+        allow delete: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(projectId) &&
+          (isAdmin() || request.auth.uid == userId);
+      }
+    }
+
+    // Admin-granted free plan assignments keyed by lowercase user email
+    match /plan_grants/{grantEmail} {
+      allow get: if isValidEmailId(grantEmail) && (
+        isAdmin() ||
+        (isVerified() && request.auth.token.email.lower() == grantEmail)
+      );
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+        isValidEmailId(grantEmail) &&
+        isValidPlanGrant(incoming()) &&
+        incoming().email == grantEmail &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isAdmin() &&
+        isValidEmailId(grantEmail) &&
+        isValidPlanGrant(incoming()) &&
+        incoming().email == existing().email &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'plan',
+          'note',
+          'grantedByEmail',
+          'updatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidEmailId(grantEmail);
+    }
+
+    // Admin UID registry
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isAdmin() || (isVerified() && request.auth.uid == adminId));
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+        isValidId(adminId) &&
+        isValidAdminMarker(incoming()) &&
+        incoming().createdAt == request.time;
+
+      allow update: if isAdmin() &&
+        isValidId(adminId) &&
+        isValidAdminMarker(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email']);
+
+      allow delete: if isAdmin() && isValidId(adminId);
+    }
+  }
+}

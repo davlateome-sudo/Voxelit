@@ -1,0 +1,6 @@
+{
+  "name": "VOXELIS PRO",
+  "description": "VOXELIS PRO — Professional audio studio and production workspace.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

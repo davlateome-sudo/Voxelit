@@ -1,0 +1,183 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user account, active VOXELIS PRO plan tier, and daily free read quota.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified user email address",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "plan": {
+          "type": "string",
+          "enum": ["free", "solo", "pro", "facility"],
+          "description": "Active subscription tier"
+        },
+        "planSource": {
+          "type": "string",
+          "enum": ["default", "purchase", "admin_grant"],
+          "description": "How the current plan was activated"
+        },
+        "dailyReadDate": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "UTC/local date string YYYY-MM-DD for daily free read tracking",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "dailyReadCount": {
+          "type": "integer",
+          "description": "Number of TTS reads consumed on dailyReadDate"
+        },
+        "totalGenerations": {
+          "type": "integer",
+          "description": "Lifetime count of audio/dialogue/video generations"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "plan", "planSource", "dailyReadDate", "dailyReadCount", "totalGenerations", "createdAt", "updatedAt"]
+    },
+    "PlanGrant": {
+      "title": "PlanGrant",
+      "description": "Admin-assigned free tier grant keyed by lowercase user email so access applies immediately or upon first sign-in.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "plan": {
+          "type": "string",
+          "enum": ["free", "solo", "pro", "facility"]
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "grantedByEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "plan", "grantedByEmail", "updatedAt"]
+    },
+    "StudioProject": {
+      "title": "StudioProject",
+      "description": "Saved audio, dialogue, or video montage project metadata owned by a user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "type": {
+          "type": "string",
+          "enum": ["audio", "dialogue", "video"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "voiceId": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "language": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "effectId": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "type", "title", "createdAt", "updatedAt"]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Explicit admin membership document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile, plan tier, and daily usage telemetry. Readable/writable by owner or admin."
+    },
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/StudioProject" },
+      "description": "User-owned studio projects (Audio, Dialogue, Video Montage configs). Strictly scoped to owner or admin."
+    },
+    "/plan_grants/{grantEmail}": {
+      "schema": { "$ref": "#/entities/PlanGrant" },
+      "description": "Admin-managed free plan grants keyed by lowercase email address."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Admin UID registry."
+    }
+  }
+}
